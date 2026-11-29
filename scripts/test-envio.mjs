@@ -36,7 +36,7 @@ globalThis.fetch = async (url, init = {}) => {
   const m = url.match(/\/v1\/payments\/(\d+)$/);
   if (m) return ok({ id: Number(m[1]), status: m[1] === "1" ? "approved" : "pending", status_detail: m[1] === "1" ? "accredited" : "pending_waiting_transfer", payment_type_id: "credit_card", payment_method_id: "visa", installments: 1 });
   if (url.endsWith("/api/v0/cart")) { sfCalls.push("cart"); return ok({ id: `sf-${sfCalls.length}`, price: cartPrice, status: "pending" }); }
-  if (url.includes("/api/v0/order/info/")) { sfCalls.push("info"); return ok({ status: "posted", tracking: "AE000000000BR", posted_at: "2026-11-27T10:00:00Z" }); }
+  if (url.includes("/api/v0/order/info/")) { sfCalls.push("info"); return ok({ status: "posted", tracking: "AE000000000BR", posted_at: "2026-11-27T10:00:00Z", print: { url: "https://etiqueta.superfrete.com/_etiqueta/pdf/abc?format=A4" } }); }
   if (url.endsWith("/api/v0/checkout")) {
     sfCalls.push("checkout");
     const { orders } = JSON.parse(init.body);
@@ -110,6 +110,7 @@ await test("sincronizar: o que o dono fez na SuperFrete aparece no painel (posta
   const r = await (await post({ ref: "BRK-P4-DDDDDD", acao: "sincronizar" })).json();
   assert.equal(r.order.shipment.status, "posted");
   assert.equal(r.order.shipment.tracking, "AE000000000BR");
+  assert.ok(r.order.shipment.printUrl.startsWith("https://etiqueta.superfrete.com/"), "link do PDF da etiqueta");
   const all = await (await post({ acao: "sincronizar" })).json();
   assert.equal(all.ok, true);
   assert.ok(all.checked >= 1);

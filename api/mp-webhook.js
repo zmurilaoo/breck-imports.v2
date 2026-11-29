@@ -11390,9 +11390,10 @@ async function syncShipment(reference) {
 		tracking: info.tracking || s.tracking || null,
 		...info.generated_at && !s.paidAt ? { paidAt: info.generated_at } : {},
 		...info.posted_at ? { postedAt: info.posted_at } : {},
-		...info.delivered_at ? { deliveredAt: info.delivered_at } : {}
+		...info.delivered_at ? { deliveredAt: info.delivered_at } : {},
+		...info.print?.url && info.print.url.startsWith("https://etiqueta.superfrete.com/") ? { printUrl: info.print.url } : {}
 	};
-	if (next.status !== s.status || next.tracking !== s.tracking) {
+	if (next.status !== s.status || next.tracking !== s.tracking || next.printUrl !== s.printUrl) {
 		await redis("SET", shipmentKey(reference), JSON.stringify(next), "EX", ORDER_TTL);
 		console.log("Envio sincronizado", reference, s.status, "→", next.status);
 	}

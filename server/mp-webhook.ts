@@ -235,7 +235,7 @@ export async function syncShipment(reference: string): Promise<StoredShipment | 
   if (!raw) return null;
   const s = JSON.parse(raw) as StoredShipment & { postedAt?: string; deliveredAt?: string };
   if (!s.sfOrderId) return s;
-  const info = (await superfrete(`/api/v0/order/info/${encodeURIComponent(s.sfOrderId)}`)) as { status?: string; tracking?: string; posted_at?: string; generated_at?: string; delivered_at?: string };
+  const info = (await superfrete(`/api/v0/order/info/${encodeURIComponent(s.sfOrderId)}`)) as { status?: string; tracking?: string; posted_at?: string; generated_at?: string; delivered_at?: string; print?: { url?: string } };
   const st = String(info?.status ?? "").toLowerCase();
   if (!SF_STATUS.has(st)) return s;
   const next = {
@@ -245,8 +245,9 @@ export async function syncShipment(reference: string): Promise<StoredShipment | 
     ...(info.generated_at && !s.paidAt ? { paidAt: info.generated_at } : {}),
     ...(info.posted_at ? { postedAt: info.posted_at } : {}),
     ...(info.delivered_at ? { deliveredAt: info.delivered_at } : {}),
+    ...(info.print?.url && info.print.url.startsWith("https://etiqueta.superfrete.com/") ? { printUrl: info.print.url } : {}),
   };
-  if (next.status !== s.status || next.tracking !== s.tracking) {
+  if (next.status !== s.status || next.tracking !== s.tracking || (next as { printUrl?: string }).printUrl !== (s as { printUrl?: string }).printUrl) {
     await redis("SET", shipmentKey(reference), JSON.stringify(next), "EX", ORDER_TTL);
     console.log("Envio sincronizado", reference, s.status, "→", next.status);
   }

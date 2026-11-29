@@ -7937,6 +7937,22 @@ const tenis = [
 	}
 ];
 //#endregion
+//#region src/data/painel.ts
+const painel = [];
+const painelAjustes = {};
+/** Aplica os ajustes do dono: some com o removido e troca só os campos ajustados. */
+function aplicarAjustes(list) {
+	return list.filter((p) => !painelAjustes[p.slug]?.removed).map((p) => {
+		const a = painelAjustes[p.slug];
+		if (!a) return p;
+		const { removed: _r, ...campos } = a;
+		return {
+			...p,
+			...campos
+		};
+	});
+}
+//#endregion
 //#region src/data/products.ts
 const baseProducts = [
 	{
@@ -10905,15 +10921,20 @@ const isChuteira = (p) => p.categories.includes("chuteiras") || /chuteira/i.test
 const isOldTn = (p) => p.categories.includes("air-max-tn");
 const hasPhoto = (p) => !p.images[0]?.includes("sem-foto");
 const isPendingFutsal = (p) => /-fs\d+$/.test(p.slug);
-const products = [
+const products = aplicarAjustes([
+	...painel,
 	...baseProducts.filter((p) => !isChuteira(p) && !isOldTn(p)),
 	...chuteiras,
 	...tenis.map((p) => ({
 		...p,
 		categories: [...p.categories, "tenis"]
 	}))
-].filter(hasPhoto).filter((p) => !isPendingFutsal(p));
-const slugsOf = (tipo, limit = 12) => [...chuteiras, ...tenis].filter((p) => !isPendingFutsal(p)).filter((p) => p.categories.includes(tipo)).slice(0, limit).map((p) => p.slug);
+].filter(hasPhoto).filter((p) => !isPendingFutsal(p)));
+const slugsOf = (tipo, limit = 12) => aplicarAjustes([
+	...painel,
+	...chuteiras,
+	...tenis
+]).filter((p) => !isPendingFutsal(p)).filter((p) => p.categories.includes(tipo)).slice(0, limit).map((p) => p.slug);
 slugsOf("chuteira-campo", 13).filter((s) => s !== "puma-future-neymar-laranja-campo").slice(0, 12), slugsOf("chuteira-society"), slugsOf("chuteira-futsal"), slugsOf("air-max-tn", 15), slugsOf("mizuno");
 new Map(products.map((p) => [p.slug, p]));
 //#endregion

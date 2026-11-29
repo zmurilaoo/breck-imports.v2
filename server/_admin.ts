@@ -206,7 +206,7 @@ export function detail(l: Loaded) {
       ? { id: p.id, status: normPaymentStatus(p), statusDetail: p.statusDetail, method: normMethod(p), installments: p.installments ?? 1, approvedAt: p.approvedAt }
       : null,
     shipment: s
-      ? { sfOrderId: s.sfOrderId, price: round2(Number(s.price) || 0), status: normShipment(s), tracking: s.tracking ?? null, createdAt: s.createdAt, paidAt: s.paidAt ?? null }
+      ? { sfOrderId: s.sfOrderId, price: round2(Number(s.price) || 0), status: normShipment(s), tracking: s.tracking ?? null, createdAt: s.createdAt, paidAt: s.paidAt ?? null, printUrl: (s as { printUrl?: string }).printUrl ?? null }
       : null,
   };
 }
