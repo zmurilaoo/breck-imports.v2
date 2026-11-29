@@ -3,7 +3,7 @@
 //   acao "criar_envio"     cria o envio no carrinho da SuperFrete (não cobra nada; idempotente)
 //   acao "pagar_etiqueta"  cria se faltar e paga a etiqueta com o saldo da SuperFrete, até `limite` reais (teto 300)
 import { adminJson, detail, guard, livePayment, loadOne, normPaymentStatus, preflight, REF_RE } from "./_admin";
-import { ensureShipment } from "./mp-webhook";
+import { ensureShipment, syncOpenShipments, syncShipment } from "./mp-webhook";
 
 export async function GET(req: Request) {
   const denied = await guard(req);
@@ -27,6 +27,19 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { ref?: unknown; acao?: unknown; limite?: unknown };
   const ref = typeof body.ref === "string" ? body.ref.trim().toUpperCase() : "";
   const acao = body.acao;
+  // Sincronizar com a SuperFrete: um pedido (ref) ou todos os envios em andamento (sem ref).
+  if (acao === "sincronizar") {
+    try {
+      if (!ref) return adminJson(req, { ok: true, ...(await syncOpenShipments()) });
+      if (!REF_RE.test(ref)) return adminJson(req, { error: "ref inválida" }, 400);
+      await syncShipment(ref);
+      const loaded = await loadOne(ref);
+      return adminJson(req, { ok: true, order: loaded ? detail(loaded) : null });
+    } catch (err) {
+      console.error("Admin sincronizar", ref, String((err as Error)?.message ?? err).slice(0, 120));
+      return adminJson(req, { error: "não consegui falar com a SuperFrete agora" }, 502);
+    }
+  }
   if (!REF_RE.test(ref)) return adminJson(req, { error: "ref inválida" }, 400);
   if (acao !== "criar_envio" && acao !== "pagar_etiqueta") return adminJson(req, { error: "acao inválida" }, 400);
   const limite = typeof body.limite === "number" && Number.isFinite(body.limite) ? body.limite : undefined;

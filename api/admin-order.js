@@ -7937,6 +7937,22 @@ const tenis = [
 	}
 ];
 //#endregion
+//#region src/data/painel.ts
+const painel = [];
+const painelAjustes = {};
+/** Aplica os ajustes do dono: some com o removido e troca só os campos ajustados. */
+function aplicarAjustes(list) {
+	return list.filter((p) => !painelAjustes[p.slug]?.removed).map((p) => {
+		const a = painelAjustes[p.slug];
+		if (!a) return p;
+		const { removed: _r, ...campos } = a;
+		return {
+			...p,
+			...campos
+		};
+	});
+}
+//#endregion
 //#region src/data/products.ts
 const baseProducts = [
 	{
@@ -10905,15 +10921,20 @@ const isChuteira = (p) => p.categories.includes("chuteiras") || /chuteira/i.test
 const isOldTn = (p) => p.categories.includes("air-max-tn");
 const hasPhoto = (p) => !p.images[0]?.includes("sem-foto");
 const isPendingFutsal = (p) => /-fs\d+$/.test(p.slug);
-const products = [
+const products = aplicarAjustes([
+	...painel,
 	...baseProducts.filter((p) => !isChuteira(p) && !isOldTn(p)),
 	...chuteiras,
 	...tenis.map((p) => ({
 		...p,
 		categories: [...p.categories, "tenis"]
 	}))
-].filter(hasPhoto).filter((p) => !isPendingFutsal(p));
-const slugsOf = (tipo, limit = 12) => [...chuteiras, ...tenis].filter((p) => !isPendingFutsal(p)).filter((p) => p.categories.includes(tipo)).slice(0, limit).map((p) => p.slug);
+].filter(hasPhoto).filter((p) => !isPendingFutsal(p)));
+const slugsOf = (tipo, limit = 12) => aplicarAjustes([
+	...painel,
+	...chuteiras,
+	...tenis
+]).filter((p) => !isPendingFutsal(p)).filter((p) => p.categories.includes(tipo)).slice(0, limit).map((p) => p.slug);
 slugsOf("chuteira-campo", 13).filter((s) => s !== "puma-future-neymar-laranja-campo").slice(0, 12), slugsOf("chuteira-society"), slugsOf("chuteira-futsal"), slugsOf("air-max-tn", 15), slugsOf("mizuno");
 new Map(products.map((p) => [p.slug, p]));
 //#endregion
@@ -11400,6 +11421,63 @@ async function ensureShipment(reference, opts = {}) {
 	}
 	return { shipment: shipment ?? void 0 };
 }
+const SF_STATUS = /* @__PURE__ */ new Set([
+	"pending",
+	"released",
+	"posted",
+	"delivered",
+	"canceled",
+	"cancelled"
+]);
+/**
+* Busca na SuperFrete o estado real do envio (o dono pode pagar/postar direto no site deles) e atualiza o pedido.
+* Devolve o estado novo, ou null se o pedido não tem envio.
+*/
+async function syncShipment(reference) {
+	const raw = await redis("GET", shipmentKey(reference));
+	if (!raw) return null;
+	const s = JSON.parse(raw);
+	if (!s.sfOrderId) return s;
+	const info = await superfrete(`/api/v0/order/info/${encodeURIComponent(s.sfOrderId)}`);
+	const st = String(info?.status ?? "").toLowerCase();
+	if (!SF_STATUS.has(st)) return s;
+	const next = {
+		...s,
+		status: st === "cancelled" ? "canceled" : st,
+		tracking: info.tracking || s.tracking || null,
+		...info.generated_at && !s.paidAt ? { paidAt: info.generated_at } : {},
+		...info.posted_at ? { postedAt: info.posted_at } : {},
+		...info.delivered_at ? { deliveredAt: info.delivered_at } : {}
+	};
+	if (next.status !== s.status || next.tracking !== s.tracking) {
+		await redis("SET", shipmentKey(reference), JSON.stringify(next), "EX", ORDER_TTL);
+		console.log("Envio sincronizado", reference, s.status, "→", next.status);
+	}
+	return next;
+}
+/** Sincroniza todos os envios ainda em andamento (não entregues nem cancelados). */
+async function syncOpenShipments() {
+	let cursor = "0", checked = 0, changed = 0, rounds = 0;
+	do {
+		const [next, keys] = await redis("SCAN", cursor, "MATCH", "brk:envio:*", "COUNT", 200);
+		cursor = String(next);
+		for (const k of keys) {
+			const cur = JSON.parse(await redis("GET", k) ?? "null");
+			if (!cur || ["delivered", "canceled"].includes(cur.status)) continue;
+			checked++;
+			try {
+				const n = await syncShipment(k.slice(10));
+				if (n && (n.status !== cur.status || n.tracking !== cur.tracking)) changed++;
+			} catch (err) {
+				console.error("Sincronizar envio", k, String(err?.message ?? err).slice(0, 120));
+			}
+		}
+	} while (cursor !== "0" && ++rounds < 50);
+	return {
+		checked,
+		changed
+	};
+}
 //#endregion
 //#region server/admin-order.ts
 async function GET(req) {
@@ -11423,6 +11501,22 @@ async function POST(req) {
 	const body = await req.json().catch(() => ({}));
 	const ref = typeof body.ref === "string" ? body.ref.trim().toUpperCase() : "";
 	const acao = body.acao;
+	if (acao === "sincronizar") try {
+		if (!ref) return adminJson(req, {
+			ok: true,
+			...await syncOpenShipments()
+		});
+		if (!REF_RE.test(ref)) return adminJson(req, { error: "ref inválida" }, 400);
+		await syncShipment(ref);
+		const loaded = await loadOne(ref);
+		return adminJson(req, {
+			ok: true,
+			order: loaded ? detail(loaded) : null
+		});
+	} catch (err) {
+		console.error("Admin sincronizar", ref, String(err?.message ?? err).slice(0, 120));
+		return adminJson(req, { error: "não consegui falar com a SuperFrete agora" }, 502);
+	}
 	if (!REF_RE.test(ref)) return adminJson(req, { error: "ref inválida" }, 400);
 	if (acao !== "criar_envio" && acao !== "pagar_etiqueta") return adminJson(req, { error: "acao inválida" }, 400);
 	const limite = typeof body.limite === "number" && Number.isFinite(body.limite) ? body.limite : void 0;

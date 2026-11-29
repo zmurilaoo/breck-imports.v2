@@ -223,3 +223,53 @@ export async function POST(req: Request) {
 export function GET() {
   return json({ ok: true });
 }
+
+const SF_STATUS = new Set(["pending", "released", "posted", "delivered", "canceled", "cancelled"]);
+
+/**
+ * Busca na SuperFrete o estado real do envio (o dono pode pagar/postar direto no site deles) e atualiza o pedido.
+ * Devolve o estado novo, ou null se o pedido não tem envio.
+ */
+export async function syncShipment(reference: string): Promise<StoredShipment | null> {
+  const raw = await redis<string | null>("GET", shipmentKey(reference));
+  if (!raw) return null;
+  const s = JSON.parse(raw) as StoredShipment & { postedAt?: string; deliveredAt?: string };
+  if (!s.sfOrderId) return s;
+  const info = (await superfrete(`/api/v0/order/info/${encodeURIComponent(s.sfOrderId)}`)) as { status?: string; tracking?: string; posted_at?: string; generated_at?: string; delivered_at?: string };
+  const st = String(info?.status ?? "").toLowerCase();
+  if (!SF_STATUS.has(st)) return s;
+  const next = {
+    ...s,
+    status: st === "cancelled" ? "canceled" : st,
+    tracking: info.tracking || s.tracking || null,
+    ...(info.generated_at && !s.paidAt ? { paidAt: info.generated_at } : {}),
+    ...(info.posted_at ? { postedAt: info.posted_at } : {}),
+    ...(info.delivered_at ? { deliveredAt: info.delivered_at } : {}),
+  };
+  if (next.status !== s.status || next.tracking !== s.tracking) {
+    await redis("SET", shipmentKey(reference), JSON.stringify(next), "EX", ORDER_TTL);
+    console.log("Envio sincronizado", reference, s.status, "→", next.status);
+  }
+  return next;
+}
+
+/** Sincroniza todos os envios ainda em andamento (não entregues nem cancelados). */
+export async function syncOpenShipments(): Promise<{ checked: number; changed: number }> {
+  let cursor = "0", checked = 0, changed = 0, rounds = 0;
+  do {
+    const [next, keys] = await redis<[string, string[]]>("SCAN", cursor, "MATCH", "brk:envio:*", "COUNT", 200);
+    cursor = String(next);
+    for (const k of keys) {
+      const cur = JSON.parse((await redis<string | null>("GET", k)) ?? "null") as StoredShipment | null;
+      if (!cur || ["delivered", "canceled"].includes(cur.status)) continue;
+      checked++;
+      try {
+        const n = await syncShipment(k.slice("brk:envio:".length));
+        if (n && (n.status !== cur.status || n.tracking !== cur.tracking)) changed++;
+      } catch (err) {
+        console.error("Sincronizar envio", k, String((err as Error)?.message ?? err).slice(0, 120));
+      }
+    }
+  } while (cursor !== "0" && ++rounds < 50);
+  return { checked, changed };
+}
